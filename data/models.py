@@ -90,6 +90,22 @@ class Seccion(models.Model):
         blank=True
     )
 
+    def __str__(self):
+        """
+        Representación en string del objeto Seccion.
+        Se activa al hacer print(objeto_seccion).
+        """
+        # Se asume que los modelos relacionados (periodo, plan_asignatura, etc.)
+        # también tienen un método __str__ útil (ej: que devuelva el nombre o código).
+        return (
+            f"Sección: {self.codigo_seccion} (ID: {self.id})\n"
+            f"  ├─ Asignatura: {self.plan_asignatura}\n"
+            f"  ├─ Periodo: {self.periodo}\n"
+            f"  ├─ Jornada: {self.jornada} | Nivel: {self.nivel}\n"
+            f"  ├─ Docente: {self.docente or 'No asignado'}\n"
+            f"  └─ Activa: {'Sí' if self.activa else 'No'}"
+        )
+
     class Meta:
         managed = False
         db_table = 'seccion'
@@ -237,6 +253,11 @@ class StgOferta(models.Model):
     docente_raw = models.CharField(max_length=200, blank=True, null=True)
     virtual_sincronica = models.CharField(max_length=50, blank=True, null=True)
     loaded_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        # cadena corta y clara para logs y prints
+        asign = (self.asignatura or "")[:40] + ("…" if self.asignatura and len(self.asignatura) > 40 else "")
+        return f"[{self.periodo_codigo}] {self.sigla}-{self.seccion} | {self.sede} | {asign}"
 
     class Meta:
         managed = False

@@ -13,6 +13,8 @@ class ExcelData:
 
 class ExcelReader:
 
+
+
     COLUMNS_MAP = {
         "Sede": "sede",
         "Carrera": "carrera",

@@ -1,105 +1,58 @@
-from __future__ import annotations
 import os
-from dataclasses import dataclass, field
-from typing import Dict, List
-import pandas as pd
-from django.db import transaction
+import sys
+from pathlib import Path
+from file_discovery import ExcelFileDiscovery
+from excel_reader import ExcelReader
+BASE_DIR = Path(__file__).resolve().parents[2]
+sys.path.append(str(BASE_DIR))
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "sistema_horarios.settings")
+
+import django
+
+django.setup()
+
+from django.conf import settings
 from data.models import StgOferta
+from data.repositories.staging_repository import StagingRepository
 
-COLUMNS_MAP = {
-    "Sede": "sede",
-    "Carrera": "carrera",
-    "Plan": "plan",
-    "Jornada": "jornada",
-    "Nivel": "nivel",
-    "Sigla": "sigla",
-    "Asignatura": "asignatura",
-    "Sección": "seccion",
-    "Horario": "horario_raw",
-    "Docente": "docente_raw",
-    "ASIGNATURA VIRTUAL SINCRONICA": "virtual_sincronica",
-}
-TARGET_COLS = set(COLUMNS_MAP.values())
-DEDUP_KEY = [
-    "periodo_codigo","plan","seccion","horario_raw","docente_raw","carrera","sede","fuente_archivo"
-]
-CHUNK_SIZE = 5000
+import pandas as pd
 
-@dataclass
-class FileReport:
-    archivo: str
-    insertadas: int = 0
-    ignoradas_por_duplicado: int = 0
-    errores: List[str] = field(default_factory=list)
 
-@dataclass
-class LoadReport:
-    por_archivo: Dict[str, FileReport] = field(default_factory=dict)
-    @property
-    def total_insertadas(self) -> int:
-        return sum(r.insertadas for r in self.por_archivo.values())
+def get_static_dir():
+    if getattr(settings, "STATIC_ROOT", None):
+        return str(settings.STATIC_ROOT)
 
-def _discover_excels(carpeta: str) -> Dict[str,str]:
-    return {
-        f.lower(): os.path.join(carpeta, f)
-        for f in os.listdir(carpeta)
-        if f.lower().endswith((".xlsx",".xls")) and not f.startswith("~$")
-    }
+    for p in getattr(settings, "STATICFILES_DIRS", []):
+        return str(p)
 
-def _normalize(df: pd.DataFrame, archivo: str, periodo: str) -> pd.DataFrame:
-    df = df.rename(columns=COLUMNS_MAP)
-    faltantes = TARGET_COLS - set(df.columns)
-    if faltantes:
-        raise ValueError(f"Faltan columnas: {sorted(faltantes)}")
+    return str(BASE_DIR / "static")
 
-    df = df.fillna("")
-    for c in TARGET_COLS:
-        df[c] = df[c].astype(str).str.strip().str.upper()
 
-    df["periodo_codigo"] = periodo
-    df["fuente_archivo"] = os.path.basename(archivo).lower()
-    df = df.drop_duplicates()
-    return df
+STATIC_DIR = get_static_dir()
+archivos = ExcelFileDiscovery(STATIC_DIR).discover_files()
 
-def _to_objects(df: pd.DataFrame) -> List[StgOferta]:
-    return [
-        StgOferta(
-            fuente_archivo=row["fuente_archivo"],
-            periodo_codigo=row["periodo_codigo"],
-            sede=row["sede"],
-            carrera=row["carrera"],
-            plan=row["plan"],
-            jornada=row["jornada"],
-            nivel=row["nivel"],
-            sigla=row["sigla"],
-            asignatura=row["asignatura"],
-            seccion=row["seccion"],
-            horario_raw=row["horario_raw"],
-            docente_raw=row["docente_raw"],
-            virtual_sincronica=row.get("virtual_sincronica",""),
-        )
-        for _, row in df.iterrows()
-    ]
+# Consolidar todos los DataFrames primero
+dataframes = []
+for nombre, ruta in archivos.items():
+    data = ExcelReader().read_and_normalize(ruta, "2025-2")
+    if data:
+        dataframes.append(data.dataframe)
 
-def load_folder(carpeta: str, periodo: str) -> LoadReport:
-    report = LoadReport()
-    archivos = _discover_excels(carpeta)
-    for nombre, ruta in archivos.items():
-        fr = report.por_archivo[nombre] = FileReport(archivo=nombre)
-        try:
-            df = pd.read_excel(ruta, sheet_name=0, dtype=str)
-            df = _normalize(df, archivo=nombre, periodo=periodo)
-            if df.empty:
-                continue
+if not dataframes:
+    print("No hay datos para insertar")
+    sys.exit(0)
 
-            # Idempotencia respaldada por índice único en BD sobre DEDUP_KEY
-            objs = _to_objects(df)
-            with transaction.atomic():
-                StgOferta.objects.bulk_create(
-                    objs, batch_size=CHUNK_SIZE, ignore_conflicts=True
-                )
-                fr.insertadas += len(objs)
+# Concatenar todos los DataFrames en uno solo
+df_completo = pd.concat(dataframes, ignore_index=True)
+registros = df_completo.to_dict('records')
 
-        except Exception as e:
-            fr.errores.append(str(e))
-    return report
+# USA EL REPOSITORY
+repo = StagingRepository()
+insertados, duplicados = repo.bulk_insert_deduplicado(
+    registros,
+    batch_size=1000
+)
+
+print(f"✓ Insertados: {insertados}")
+print(f"⊘ Duplicados omitidos: {duplicados}")

@@ -1,54 +1,79 @@
-from typing import List, Set
-import pandas as pd
-from django.db import connection
+from __future__ import annotations
+
+from typing import List, Dict,  Tuple
+from django.db import transaction
 from data.repositories.base import BaseRepository
+from data.models import StgOferta
 
 
 class StagingRepository(BaseRepository):
-    """Repository para operaciones en tabla staging"""
+    """
+    Repository para carga ETL de datos staging.
 
-    DEDUP_COLUMNS = [
+    Asume tabla con constraint UNIQUE en columnas de deduplicación.
+    Si no existe el constraint, deduplicación será menos eficiente.
+    """
+
+    # Columnas para detección de duplicados
+    DEFAULT_DEDUP_COLUMNS = [
         "periodo_codigo", "plan", "seccion", "horario_raw",
         "docente_raw", "carrera", "sede"
     ]
 
-    def get_existing_keys(self, periodo: str) -> Set[tuple]:
-        """Retorna set de tuplas con claves existentes en staging"""
-        with connection.cursor() as cursor:
-            placeholders = ', '.join(['%s'] * len(self.DEDUP_COLUMNS))
-            query = f"""
-                SELECT {', '.join(self.DEDUP_COLUMNS)} 
-                FROM stg_oferta 
-                WHERE periodo_codigo = %s
-            """
+    model = StgOferta
+    @transaction.atomic
+    def bulk_insert_deduplicado(
+            self,
+            registros: List[Dict],
+            batch_size: int = 1000
+    ) -> Tuple[int, int]:
+        """
+        Inserta registros omitiendo duplicados.
 
-            cursor.execute(query, [periodo])
-            return set(cursor.fetchall())
+        IMPORTANTE: Requiere constraint UNIQUE en tabla para eficiencia.
 
-    def bulk_insert(self, dataframe: pd.DataFrame, chunk_size: int = 5000) -> int:
-        """Inserta datos en chunks y retorna número de filas insertadas"""
-        total_insertadas = 0
+        Args:
+            registros: Dicts con datos a insertar
+            batch_size: Tamaño de lote
 
-        # Convertir DataFrame a lista de tuplas
-        columns = list(dataframe.columns)
-        data_tuples = [tuple(row) for row in dataframe.values]
+        Returns:
+            (insertados, duplicados_omitidos)
 
-        # Insertar en chunks
-        for i in range(0, len(data_tuples), chunk_size):
-            chunk = data_tuples[i:i + chunk_size]
+        Complejidad: O(n/batch_size) queries de inserción
+        """
+        if not registros:
+            return 0, 0
 
-            with connection.cursor() as cursor:
-                placeholders = ', '.join(['%s'] * len(columns))
-                values_placeholders = ', '.join([f'({placeholders})' for _ in chunk])
+        count_antes = self.count()
 
-                query = f"""
-                    INSERT INTO stg_oferta ({', '.join(columns)}) 
-                    VALUES {values_placeholders}
-                """
+        objetos = [self.model(**r) for r in registros]
+        self.model.objects.bulk_create(
+            objetos,
+            batch_size=batch_size,
+            ignore_conflicts=True  # Requiere UNIQUE constraint
+        )
 
-                # Aplanar la lista de tuplas para el execute
-                flat_values = [item for sublist in chunk for item in sublist]
-                cursor.execute(query, flat_values)
-                total_insertadas += cursor.rowcount
+        count_despues = self.count()
+        insertados = count_despues - count_antes
+        duplicados = len(registros) - insertados
 
-        return total_insertadas
+        return insertados, duplicados
+
+    @transaction.atomic
+    def limpiar_por_periodo(self, periodo: str) -> int:
+        """Elimina registros de un periodo"""
+        deleted, _ = self.model.objects.filter(
+            periodo_codigo=periodo
+        ).delete()
+        return deleted
+
+    def contar_por_periodo(self, periodo: str) -> int:
+        """Cuenta registros en staging para un periodo"""
+        return self.model.objects.filter(periodo_codigo=periodo).count()
+
+    # Método peligroso - comentado, descomenta solo si realmente lo necesitas
+    # @transaction.atomic
+    # def limpiar_todo(self) -> int:
+    #     """PELIGRO: Elimina TODO staging"""
+    #     deleted, _ = self.model.objects.all().delete()
+    #     return deleted

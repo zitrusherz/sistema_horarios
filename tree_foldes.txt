@@ -1,99 +1,40 @@
-sistema_horarios/
+proyecto_horarios/
+├── config/
+│   ├── settings.py              # UN SOLO archivo (usar env vars)
+│   └── urls.py
 │
-├── manage.py                    # Django management script
-│
-├── config/                      # Configuración del proyecto Django
-│   ├── __init__.py
-│   ├── settings/
-│   │   ├── __init__.py
-│   │   ├── base.py             # Settings base
-│   │   ├── development.py      # Settings desarrollo
-│   │   ├── production.py       # Settings producción
-│   │   └── testing.py          # Settings para tests
-│   ├── urls.py                 # URLs principales
-│   ├── wsgi.py
-│   └── asgi.py
-│
-├── apps/                        # Aplicaciones Django (tu código)
-│   │
-│   ├── data/                   # CAPA 1: App de Datos
-│   │   ├── __init__.py
-│   │   ├── models.py           # Modelos Django ORM
-│   │   ├── repositories/       # Repository Pattern
-│   │   │   ├── __init__.py
+├── apps/
+│   ├── data/                    # CAPA 1: Datos
+│   │   ├── models.py            # TODOS los modelos ORM
+│   │   ├── repositories/
 │   │   │   ├── base.py
-│   │   │   ├── seccion_repository.py
-│   │   │   └── horario_repository.py
-│   │   ├── etl/               # ETL processes
-│   │   │   ├── __init__.py
-│   │   │   ├── excel_loader.py
-│   │   │   └── data_transformer.py
-│   │   ├── management/        # Django commands
-│   │   │   └── commands/
-│   │   │       ├── load_excel.py    # python manage.py load_excel
-│   │   │       └── process_staging.py
-│   │   ├── migrations/         # Django migrations
-│   │   └── admin.py           # Django admin
+│   │   │   ├── seccion.py
+│   │   │   ├── carrera.py
+│   │   │   └── horario.py
+│   │   └── management/
+│   │       └── commands/
+│   │           └── cargar_excel.py
 │   │
-│   ├── business/              # CAPA 2: App de Lógica de Negocio
-│   │   ├── __init__.py
-│   │   ├── services/          # Service Pattern
-│   │   │   ├── __init__.py
-│   │   │   ├── schedule_service.py
-│   │   │   ├── optimization_service.py
-│   │   │   └── conflict_service.py
-│   │   ├── strategies/        # Strategy Pattern
-│   │   │   ├── __init__.py
-│   │   │   ├── base.py
-│   │   │   └── optimization_strategies.py
-│   │   ├── factories/         # Factory Pattern
-│   │   │   ├── __init__.py
-│   │   │   └── bitset_factory.py
-│   │   └── domain/           # Domain models (no BD)
-│   │       ├── __init__.py
-│   │       ├── schedule.py
-│   │       └── bitset.py
+│   ├── business/                # CAPA 2: Lógica de negocio
+│   │   ├── domain/
+│   │   │   ├── bitset.py        # Lógica de bitsets
+│   │   │   └── horario.py       # Objeto de dominio (no ORM)
+│   │   ├── services/
+│   │   │   ├── generador_horarios.py
+│   │   │   ├── validador.py
+│   │   │   └── optimizador.py
+│   │   └── strategies/
+│   │       ├── base.py
+│   │       ├── minimizar_ventanas.py
+│   │       ├── horario_temprano.py
+│   │       └── balancear_carga.py
 │   │
-│   ├── api/                  # CAPA 3: App de API REST
-│   │   ├── __init__.py
-│   │   ├── v1/              # Versionado de API
-│   │   │   ├── __init__.py
-│   │   │   ├── views.py    # ViewSets DRF
-│   │   │   ├── serializers.py
-│   │   │   ├── urls.py
-│   │   │   └── filters.py  # Filtros DRF
-│   │   ├── middleware/      # Custom middleware
-│   │   │   ├── __init__.py
-│   │   │   └── performance.py
-│   │   └── documentation.py # Swagger config
-│   │
-│   └── core/                # App de utilidades compartidas
-│       ├── __init__.py
-│       ├── exceptions.py
-│       ├── validators.py
-│       ├── cache.py        # Cache utilities
-│       ├── constants.py
-│       └── mixins.py       # Django mixins
+│   └── api/                     # CAPA 3: Presentación
+│       ├── views.py
+│       ├── serializers.py
+│       └── urls.py
 │
-├── static/                  # Archivos estáticos
-├── media/                   # Archivos subidos
-├── templates/              # Templates (si necesitas)
-│
-├── requirements/           # Requirements organizados
-│   ├── base.txt
-│   ├── development.txt
-│   └── production.txt
-│
-├── scripts/               # Scripts externos
-│   ├── init_db.sql
-│   └── benchmark.py
-│
-├── tests/                 # Tests
-│   ├── test_data/
-│   ├── test_business/
-│   └── test_api/
-│
-├── .env.example
-├── .gitignore
-├── docker-compose.yml     # Para desarrollo
-└── README.md
+└── core/                        # Utilidades compartidas
+    ├── exceptions.py
+    ├── validators.py
+    └── constants.py
