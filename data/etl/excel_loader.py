@@ -13,7 +13,6 @@ import django
 django.setup()
 
 from django.conf import settings
-from data.models import StgOferta
 from data.repositories.staging_repository import StagingRepository
 
 import pandas as pd

@@ -11,9 +11,7 @@ django.setup()
 from data.models import Seccion
 
 # --- CLASES DE REPOSITORIO ---
-class BaseRepository:
-    """Clase base de la que tu repositorio hereda."""
-    pass
+from data.repositories.base import BaseRepository
 
 class SeccionRepository(BaseRepository):
     """Repositorio para gestionar las operaciones del modelo Seccion."""
