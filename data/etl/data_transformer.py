@@ -1,244 +1,316 @@
-# apps/data/etl/data_transformer.py
-from datetime import datetime
-import os
-import sys
 import re
-from bitarray import bitarray as bt
-from pathlib import Path
-BASE_DIR = Path(__file__).resolve().parents[2]
-sys.path.append(str(BASE_DIR))
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "sistema_horarios.settings")
-import django
-django.setup()
+from datetime import datetime
+from functools import lru_cache
+from itertools import groupby
+from operator import itemgetter
+from data.models import StgOferta
 
-from django.conf import settings
+# ============================================================================
+# CONSTANTES
+# ============================================================================
+
+DIAS_MAP = {
+    'lunes': 1, 'martes': 2, 'miercoles': 3, 'jueves': 4,
+    'viernes': 5, 'sabado': 6, 'domingo': 7
+}
+
+DIAS_OFFSET = {
+    'lunes': 0, 'martes': 1440, 'miercoles': 2880,
+    'jueves': 4320, 'viernes': 5760, 'sabado': 7200, 'domingo': 8640
+}
+
+DIAS_ABREV = {
+    'lu': 'lunes', 'ma': 'martes', 'mi': 'miercoles',
+    'ju': 'jueves', 'vi': 'viernes', 'sa': 'sabado', 'do': 'domingo'
+}
+
+#MINUTOS_SEMANA = 8640  # Lunes 00:00 a Sábado 23:59
+"""
+
+"""
+
+GAP_COMBINAR = 11  # Minutos máximos de gap para combinar intervalos
 
 
+# ============================================================================
+# UTILIDADES DE TIEMPO
+# ============================================================================
 
-# DESPUÉS del setup, importar todo lo de Django
-from data.models import (
-    HorarioSeccion,
-    Seccion,
-    StgOferta
-)
-
-def tiempo_a_minutos_semanales(dia, tiempo_str):
+def tiempo_a_minutos_semanales(dia: str, tiempo_str: str) -> int:
     """
-    Convierte día + tiempo a minutos absolutos desde lunes 00:00
-    :param dia: string con el día de la semana (case-insensitive)
-    :param tiempo_str: string en formato HH:MM:SS
-    :return: minutos desde el lunes 00:00
+    Convierte día + tiempo a minutos absolutos desde lunes 00:00.
+
+    Args:
+        dia: Día de la semana (case-insensitive)
+        tiempo_str: Tiempo en formato HH:MM:SS
+
+    Returns:
+        Minutos desde el lunes 00:00
     """
     if tiempo_str == "0:00:00":
         return 0
 
     try:
-        # Minutos desde medianoche del día
-        h, m, s = tiempo_str.split(':')
+        h, m, _ = tiempo_str.split(':')
         minutos_dia = int(h) * 60 + int(m)
 
-        # Offset del día en la semana
-        offset_dias = {
-            'lunes': 0, 'martes': 1440, 'miércoles': 2880,
-            'jueves': 4320, 'viernes': 5760, 'sábado': 7200, 'domingo': 8640
-        }
+        # Normalizar día
+        dia_norm = dia.lower().strip().replace('é', 'e')
+        dia_norm = DIAS_ABREV.get(dia_norm, dia_norm)
 
-        # Normalizar el día a minúsculas y manejar acentos
-        dia_normalizado = dia.lower().strip()
-        dia_normalizado = dia_normalizado.replace('é', 'e')  # miércoles -> miercoles
-
-        # Mapear variaciones comunes
-        variaciones_dias = {
-            'lu': 'lunes', 'ma': 'martes', 'mi': 'miércoles', 'miercoles': 'miércoles',
-            'ju': 'jueves', 'vi': 'viernes', 'sa': 'sábado', 'sabado': 'sábado',
-            'do': 'domingo'
-        }
-
-        if dia_normalizado in variaciones_dias:
-            dia_normalizado = variaciones_dias[dia_normalizado]
-
-        if dia_normalizado in offset_dias:
-            return offset_dias[dia_normalizado] + minutos_dia
-        else:
+        if dia_norm not in DIAS_OFFSET:
             print(f"Advertencia: Día no reconocido '{dia}'. Usando lunes como default.")
-            return minutos_dia  # Default a lunes
+            return minutos_dia
+
+        return DIAS_OFFSET[dia_norm] + minutos_dia
 
     except Exception as e:
         print(f"Error procesando tiempo '{tiempo_str}' para día '{dia}': {e}")
         return 0
 
-def minutos_a_tiempo(minutos_semanales):
+
+def minutos_a_tiempo(minutos_semanales: int) -> str:
     """
-    Convierte minutos absolutos de la semana a formato HH:MM:00
-    :param minutos_semanales: minutos desde el lunes 00:00
-    :return: string en formato HH:MM:00
+    Convierte minutos absolutos de la semana a formato HH:MM:00.
+
+    Args:
+        minutos_semanales: Minutos desde el lunes 00:00
+
+    Returns:
+        String en formato HH:MM:00
     """
     if minutos_semanales == 0:
         return "0:00:00"
 
-    # Encontrar el día y convertir a minutos del día
-    if minutos_semanales >= 7200:  # Sábado
+    # Calcular minutos del día
+    if minutos_semanales >= 7200:
         minutos_dia = minutos_semanales - 7200
-    elif minutos_semanales >= 5760:  # Viernes
+    elif minutos_semanales >= 5760:
         minutos_dia = minutos_semanales - 5760
-    elif minutos_semanales >= 4320:  # Jueves
+    elif minutos_semanales >= 4320:
         minutos_dia = minutos_semanales - 4320
-    elif minutos_semanales >= 2880:  # Miércoles
+    elif minutos_semanales >= 2880:
         minutos_dia = minutos_semanales - 2880
-    elif minutos_semanales >= 1440:  # Martes
+    elif minutos_semanales >= 1440:
         minutos_dia = minutos_semanales - 1440
-    else:  # Lunes
+    else:
         minutos_dia = minutos_semanales
 
     h = minutos_dia // 60
     m = minutos_dia % 60
     return f"{h:02d}:{m:02d}:00"
 
-def parse_id_unico(id_unico: str):
 
-    rangos = id_unico.split('|')
-    periodos = []
+# ============================================================================
+# PARSEO DE HORARIOS
+# ============================================================================
 
-    for rango in rangos:
-        inicio_str, fin_str = map(int ,rango.split('-'))
-        periodos.append({'inicio':inicio_str, 'fin':fin_str})
+def reemplazar_abrev_dia(horario_str: str) -> str:
+    """Reemplaza abreviaciones de días usando regex."""
+    horario_str = horario_str.lower()
 
-    return periodos
+    if re.match(r'^\s*0+:0+:0+\s*-\s*0+:0+:0+\s*$', horario_str):
+        return horario_str
 
-def extraer_horario_info(horario_str: str) -> list:
+    patron = re.compile(r'\b(' + '|'.join(DIAS_ABREV.keys()) + r')\b', flags=re.IGNORECASE)
+    return patron.sub(lambda m: DIAS_ABREV[m.group(1)], horario_str)
+
+
+def extraer_horario_info(horario_str: str) -> dict:
     """
-    Extrae información detallada de horarios de una cadena de texto.
+    Extrae información detallada de horarios de una cadena.
 
     Args:
         horario_str: String con formato "Día HH:MM:SS-HH:MM:SS; ..."
 
     Returns:
-        Lista de diccionarios con información detallada de cada horario
+        Dict con información del horario (solo un horario, no lista)
     """
-    horarios = [h.strip() for h in horario_str.split(';')]
-    print(horarios)
-    horarios_info = []
+    if not horario_str or not horario_str.strip():
+        return {}
 
-    dias_map = {
-        'Lunes': 1, 'Martes': 2, 'Miércoles': 3, 'Jueves': 4,
-        'Viernes': 5, 'Sábado': 6, 'Domingo': 7
-    }
+    # Caso especial: horario vacío
+    if re.match(r'^\s*0+:0+:0+\s*-\s*0+:0+:0+\s*$', horario_str):
+        return {
+            'dia': 'sin dia',
+            'dia_id': 10,
+            'hora_inicio': datetime.strptime('00:00:00', '%H:%M:%S').time(),
+            'hora_fin': datetime.strptime('00:00:00', '%H:%M:%S').time(),
+            'inicio_minutos_semanales': 0,
+            'fin_minutos_semanales': 0,
+            'duracion_minutos': 0
+        }
+
+    horario_str = reemplazar_abrev_dia(horario_str)
+    horarios = [h.strip() for h in horario_str.split(';') if h.strip()]
+    horarios_info = {}
 
     for horario in horarios:
-        # Formato: "Miércoles 08:31:00-12:10:00"
-        match = re.match(r'(\w+)\s+(\d{2}:\d{2}:\d{2})-(\d{2}:\d{2}:\d{2})', horario)
+        if re.match(r'^\s*0+:0+:0+\s*-\s*0+:0+:0+\s*$', horario):
+            horarios_info = {
+                'dia': 'sin dia',
+                'dia_id': 10,
+                'hora_inicio': datetime.strptime('00:00:00', '%H:%M:%S').time(),
+                'hora_fin': datetime.strptime('00:00:00', '%H:%M:%S').time(),
+                'inicio_minutos_semanales': 0,
+                'fin_minutos_semanales': 0,
+                'duracion_minutos': 0
+            }
+            continue
+
+        match = re.match(r'(\w+)\s+(\d{1,2}:\d{2}:\d{2})\s*-\s*(\d{1,2}:\d{2}:\d{2})', horario)
         if match:
             dia, inicio_str, fin_str = match.groups()
+            dia = dia.lower()
 
-            # Convertir strings de tiempo a objetos time
             inicio_time = datetime.strptime(inicio_str, '%H:%M:%S').time()
             fin_time = datetime.strptime(fin_str, '%H:%M:%S').time()
 
-            # Calcular minutos semanales
-            inicio_minutos_semanales = tiempo_a_minutos_semanales(dia.lower(), inicio_str)
-            fin_minutos_semanales = tiempo_a_minutos_semanales(dia.lower(), fin_str)
+            inicio_min = tiempo_a_minutos_semanales(dia, inicio_str)
+            fin_min = tiempo_a_minutos_semanales(dia, fin_str)
 
-            # Calcular duración en minutos
-            duracion_minutos = fin_minutos_semanales - inicio_minutos_semanales
-
-            horarios_info.append({
+            horarios_info = {
                 'dia': dia,
-                'dia_id': dias_map.get(dia, 0),  # Cambiar 'dia_num' por 'dia_id'
+                'dia_id': DIAS_MAP.get(dia, 0),
                 'hora_inicio': inicio_time,
                 'hora_fin': fin_time,
-                'inicio_minutos_semanales': inicio_minutos_semanales,
-                'fin_minutos_semanales': fin_minutos_semanales,
-                'duracion_minutos': duracion_minutos
-            })
+                'inicio_minutos_semanales': inicio_min,
+                'fin_minutos_semanales': fin_min,
+                'duracion_minutos': fin_min - inicio_min
+            }
 
     return horarios_info
 
-def combinar_intervalos(intervalos) -> list:
+
+@lru_cache(maxsize=200_000)
+def _parse_cached(horario_raw: str):
+    """Cache para parseo de horarios."""
+    return extraer_horario_info(horario_raw)
+
+
+# ============================================================================
+# COMBINACIÓN DE INTERVALOS
+# ============================================================================
+
+def combinar_intervalos_pre_ordenado(intervalos_ordenados: list) -> list:
     """
-    Combina una lista de intervalos (inicio, fin) en minutos si están separados por <=11 minutos.
+    Combina intervalos ordenados que están separados por <=11 minutos.
+    Complejidad: O(N).
+
+    Args:
+        intervalos_ordenados: Lista de tuplas (inicio, fin) ya ordenadas por inicio
+
+    Returns:
+        Lista de tuplas combinadas
     """
-    if not intervalos:
+    if not intervalos_ordenados:
         return []
 
-    #Ordena los intervalos por su hora de inicio (primer elemento de cada tupla)
-    intervalos_ordenados = sorted(intervalos, key=lambda x: x[0])
-
     combinados = []
-
-    #Toma el primer intervalo como punto de partida
     actual_inicio, actual_fin = intervalos_ordenados[0]
 
-    #Itera sobre los intervalos restantes (empezando desde el segundo)
     for inicio, fin in intervalos_ordenados[1:]:
-
-        #Verifica si el intervalo actual se solapa o está cerca (<=11 min) del siguiente
-        if inicio <= actual_fin + 11:
-            #Si hay solapamiento o proximidad, extiende el intervalo actual
+        if inicio <= actual_fin + GAP_COMBINAR:
             actual_fin = max(actual_fin, fin)
         else:
-            #Si no hay solapamiento, guarda el intervalo actual y comienza uno nuevo
             combinados.append((actual_inicio, actual_fin))
             actual_inicio, actual_fin = inicio, fin
-    #Después del bucle, añade el último intervalo procesado
-    combinados.append((actual_inicio, actual_fin))
 
-    #Retorna la lista de intervalos combinados
+    combinados.append((actual_inicio, actual_fin))
     return combinados
 
-def crear_bitset_semanal(inicio_min_semanal, fin_min_semanal):
+
+
+
+# ============================================================================
+# PROCESAMIENTO PRINCIPAL
+# ============================================================================
+
+def procesar_horarios_staging():
     """
-    Crea un bitset para los dias del lunes al sabado (8640 minutos) marcando
-    el horario de una clase específica.
-
-    :param inicio_min_semanal: minutos desde medianoche del inicio de la clase
-    :param fin_min_semanal: minutos desde medianoche del fin de la clase
-    :return: bitarray representando la semana con 1s en el horario de la clase
+    Procesa horarios desde staging, agrupa y combina intervalos.
     """
-    bitset = bt(8640)
-    if fin_min_semanal <= 8640:
-        bitset[inicio_min_semanal:fin_min_semanal] = bt('1') * (fin_min_semanal - inicio_min_semanal)
-    return bitset
+    campos_clave = [
+        "sede", "carrera", "plan", "sigla", "jornada", "nivel",
+        "seccion", "docente_raw", "virtual_sincronica", "periodo_codigo"
+    ]
+    campo_a_procesar = "horario_raw"
 
-def detectar_conflictos(bitset1, bitset2):
-    """
-    Detecta si dos bitsets tienen conflictos de horario.
+    # FASE 1: Agrupar horarios
+    _start = perf_counter()
+    horarios_agrupados = defaultdict(list)
 
-    :param bitset1: primer bitset
-    :param bitset2: segundo bitset
-    :return: True si hay conflicto, False si no
-    """
-    conflicto = bitset1 & bitset2  # AND bit a bit
-    return conflicto.any()  # True si hay al menos un bit en 1
+    qs = (
+        StgOferta.objects
+        .values_list(*campos_clave, campo_a_procesar)
+        .order_by(*campos_clave)
+        .iterator(chunk_size=5000)
+    )
+
+    get_key = itemgetter(*range(len(campos_clave)))
+    get_horario = itemgetter(len(campos_clave))
+
+    for clave, grupo in groupby(qs, key=get_key):
+        append = horarios_agrupados[clave].append
+        for fila_tupla in grupo:
+            horario_raw = get_horario(fila_tupla)
+            if not horario_raw:
+                continue
+            info = _parse_cached(horario_raw)
+            if info:
+                append(info)
+
+    _elapsed = perf_counter() - _start
+    print(f"Agrupación: {_elapsed:.4f}s - {len(horarios_agrupados)} grupos")
+
+    # FASE 2: Combinar intervalos
+    _start = perf_counter()
+    horarios_combinados = {}
+
+    for clave, lista_horarios in horarios_agrupados.items():
+        # Separar casos especiales
+        casos_especiales = [h for h in lista_horarios if h.get('dia') == 'sin dia']
+        horarios_regulares = [h for h in lista_horarios if h.get('dia') != 'sin dia']
+
+        # Ordenar y agrupar por día
+        horarios_regulares.sort(key=lambda h: h['inicio_minutos_semanales'])
+
+        horarios_por_dia = defaultdict(list)
+        for horario in horarios_regulares:
+            horarios_por_dia[horario['dia']].append(
+                (horario['inicio_minutos_semanales'], horario['fin_minutos_semanales'])
+            )
+
+        # Combinar intervalos por día
+        horarios_combinados_lista = []
+        for dia, intervalos in horarios_por_dia.items():
+            intervalos_combinados = combinar_intervalos_pre_ordenado(intervalos)
+
+            for inicio_min, fin_min in intervalos_combinados:
+                horarios_combinados_lista.append({
+                    'dia': dia,
+                    'dia_id': DIAS_MAP.get(dia, 0),
+                    'hora_inicio': datetime.strptime(minutos_a_tiempo(inicio_min), '%H:%M:%S').time(),
+                    'hora_fin': datetime.strptime(minutos_a_tiempo(fin_min), '%H:%M:%S').time(),
+                    'inicio_minutos_semanales': inicio_min,
+                    'fin_minutos_semanales': fin_min,
+                    'duracion_minutos': fin_min - inicio_min
+                })
+
+        # Re-unir casos especiales
+        horarios_combinados_lista.extend(casos_especiales)
+        horarios_combinados[clave] = horarios_combinados_lista
+
+    _elapsed = perf_counter() - _start
+    print(f"Combinación: {_elapsed:.4f}s")
+
+    return horarios_combinados
 
 
-filas_stg = StgOferta.objects.only("id","periodo_codigo", "sede", "carrera", "plan", "jornada","nivel" , "sigla",
-                                   "asignatura" , "seccion", "horario_raw", "docente_raw", "virtual_sincronica")
 
-lista_dicc_id_horario = []
-count = 0
-for fila in filas_stg:
+from time import perf_counter
+from collections import defaultdict
 
-    horarios_info = extraer_horario_info(fila.horario_raw)
-    print(horarios_info)
-    count += 1
-    if count == 10:
-        break
-    intervalos = []
-"""    for horario in horarios_info:
-        intervalos.append((horario['inicio_minutos_semanales'], horario['fin_minutos_semanales']))
 
-    intervalos_combinados = combinar_intervalos(intervalos)
 
-    bitset_clase = bt(8640)
-    for inicio, fin in intervalos_combinados:
-        bitset_clase[inicio:fin] = bt('1') * (fin - inicio)
 
-    lista_dicc_id_horario.append({
-        'stg_oferta_id': fila.id,
-        'horarios_info': horarios_info,
-        'bitset_horario': bitset_clase
-    })"""
-"""
-for i in range(10):
-
-    print(lista_dicc_id_horario[i])"""

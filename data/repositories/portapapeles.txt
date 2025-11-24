@@ -1,0 +1,28 @@
+    def bulk_create(
+            self,
+            entities: List[Dict[str, Any]],
+            batch_size: int = 1000,
+            ignore_conflicts: bool = False
+    ) -> List[T]:
+        """
+        Crea múltiples entidades de forma eficiente.
+
+        Args:
+            entities: Lista de dicts con campos de cada entidad
+            batch_size: Tamaño de cada lote
+            ignore_conflicts: Si True, ignora conflictos de unicidad
+
+        Returns:
+            Lista de entidades creadas
+        """
+        try:
+            objs = [self.model(**data) for data in entities]
+            return self.model.objects.bulk_create(
+                objs,
+                batch_size=batch_size,
+                ignore_conflicts=ignore_conflicts
+            )
+        except Exception as e:
+            raise RepositoryError(
+                f"Error en bulk_create de {self.model.__name__}: {str(e)}"
+            )

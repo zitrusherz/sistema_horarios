@@ -1,6 +1,5 @@
 
 from django.db import models
-import pickle
 
 
 
@@ -81,14 +80,20 @@ class Seccion(models.Model):
     docente = models.CharField(max_length=150, blank=True, null=True)  # Desnormalizado
     asignatura_virtual_sincronica = models.BooleanField(default=False)
     activa = models.BooleanField(default=True, db_index=True)
+
+    estructura_horario = models.ForeignKey(
+        'EstructuraHorario',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='secciones'
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    horarios = models.ManyToManyField(
-        'HorarioSeccion',
-        related_name='secciones_horarios',
-        blank=True
-    )
+
+
 
     def __str__(self):
         """
@@ -119,11 +124,6 @@ class Seccion(models.Model):
     def tiene_horario(self):
         return self.horarioseccion_set.exists()
 
-    def get_estructura_horario(self):
-        try:
-            return self.seccionestructura_set.first().estructura_horario
-        except:
-            return None
 
 
 class HorarioSeccion(models.Model):
@@ -136,7 +136,7 @@ class HorarioSeccion(models.Model):
     duracion_minutos = models.IntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
+    docente = models.CharField(max_length=150, blank=True, null=True)
     class Meta:
         managed = False
         db_table = 'horario_seccion'
@@ -147,7 +147,8 @@ class HorarioSeccion(models.Model):
 
 
 class EstructuraHorario(models.Model):
-    id_unico = models.CharField(unique=True, max_length=50, db_index=True)
+    id = models.AutoField(primary_key=True)
+    id_unico = models.CharField(unique=True, max_length=64, db_index=True)
     bitset_comprimido = models.BinaryField(blank=True, null=True)
     primera_aparicion = models.DateTimeField(auto_now_add=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -157,11 +158,14 @@ class EstructuraHorario(models.Model):
     @property
     def bitset(self):
         if self._bitset_cache is None and self.bitset_comprimido:
-            self._bitset_cache = pickle.loads(self.bitset_comprimido)
+            from bitarray import frozenbitarray
+            ba = frozenbitarray()
+            ba.frombytes(self.bitset_comprimido)
+            self._bitset_cache = ba
         return self._bitset_cache
 
     def set_bitset(self, bitset_obj):
-        self.bitset_comprimido = pickle.dumps(bitset_obj)
+        self.bitset_comprimido = bitset_obj.tobytes()
         self._bitset_cache = bitset_obj
 
     class Meta:
@@ -169,16 +173,59 @@ class EstructuraHorario(models.Model):
         db_table = 'estructura_horario'
 
 
-class SeccionEstructura(models.Model):
-    seccion = models.ForeignKey(Seccion, on_delete=models.CASCADE)
-    estructura_horario = models.ForeignKey(EstructuraHorario, on_delete=models.PROTECT)
+class ConflictoEstructura(models.Model):
+    """Conflictos entre estructuras. Recalculable."""
+    id = models.AutoField(primary_key=True)
+    estructura_a = models.ForeignKey(
+        EstructuraHorario,
+        on_delete=models.CASCADE,
+        related_name='conflictos_como_a'
+    )
+    estructura_b = models.ForeignKey(
+        EstructuraHorario,
+        on_delete=models.CASCADE,
+        related_name='conflictos_como_b'
+    )
+    minutos_conflicto = models.IntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         managed = False
-        db_table = 'seccion_estructura'
-        unique_together = [['seccion', 'estructura_horario']]
+        db_table = 'conflicto_estructura'
+        unique_together = [['estructura_a', 'estructura_b']]
+        indexes = [
+            models.Index(fields=['estructura_a', 'estructura_b']),
+        ]
 
+    @classmethod
+    def existe_conflicto(cls, estructura_a_id, estructura_b_id):
+        """Verifica conflicto en cualquier dirección."""
+        from django.db.models import Q
+        return cls.objects.filter(
+            Q(estructura_a_id=estructura_a_id, estructura_b_id=estructura_b_id) |
+            Q(estructura_a_id=estructura_b_id, estructura_b_id=estructura_a_id)
+        ).exists()
+
+    def save(self, *args, **kwargs):
+        """Asigna ID desde secuencia si no tiene."""
+        if not self.id:
+            from django.db import connection
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT NEXTVAL(seq_conflicto_estructura)")
+                self.id = cursor.fetchone()[0]
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        """
+        Define la representación en string del objeto.
+        Se activa al hacer print(objeto_conflicto).
+        """
+        return (
+            f"<Conflicto (ID: {self.id}): "
+            f"Estructura [{self.estructura_a_id}] "
+            f"vs "
+            f"Estructura [{self.estructura_b_id}]>"
+        )
 
 
 class PeriodoAcademico(models.Model):
@@ -262,3 +309,16 @@ class StgOferta(models.Model):
     class Meta:
         managed = False
         db_table = 'stg_oferta'
+
+
+"""
+class SeccionEstructura(models.Model):
+    seccion = models.ForeignKey(Seccion, on_delete=models.CASCADE)
+    estructura_horario = models.ForeignKey(EstructuraHorario, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = 'seccion_estructura'
+        unique_together = [['seccion', 'estructura_horario']]
+"""
