@@ -82,6 +82,11 @@ class Command(BaseCommand):
     def _normalizar_periodos(self, periodo_filter):
         """INSERT INTO periodo_academico"""
         with connection.cursor() as cursor:
+            cursor.execute("RoLLBACK")  # Asegura que no haya transacción abierta
+            periodos = cursor.execute(f"SELECT periodo FROM periodo WHERE periodo = '{periodo_filter}'")
+            if periodos:
+                return 0
+
             cursor.execute(f"""
                 INSERT INTO periodo_academico (codigo, activo)
                 SELECT DISTINCT periodo_codigo, 1
@@ -164,8 +169,8 @@ class Command(BaseCommand):
         """INSERT INTO plan_asignatura"""
         with connection.cursor() as cursor:
             cursor.execute(f"""
-                INSERT INTO plan_asignatura (plan_estudio_id, asignatura_id)
-                SELECT DISTINCT pe.id, a.id
+                INSERT INTO plan_asignatura (plan_estudio_id, asignatura_id, sigla_plan)
+                SELECT DISTINCT pe.id, a.id, a.sigla
                 FROM stg_oferta stg
                 JOIN sede se ON se.nombre = stg.sede
                 JOIN carrera c ON c.nombre = stg.carrera AND c.sede_id = se.id

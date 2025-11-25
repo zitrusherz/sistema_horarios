@@ -1,0 +1,141 @@
+from collections import defaultdict
+
+# Agrupar usando diccionario
+horarios_agrupados = defaultdict(list)
+
+filas_stg = StgOferta.objects.only(
+    "id", "periodo_codigo", "sede", "carrera", "plan", "jornada",
+    "nivel", "sigla", "asignatura", "seccion", "horario_raw",
+    "docente_raw", "virtual_sincronica"
+)
+
+for fila in filas_stg:
+    # Crear clave única con las condiciones
+    clave = (
+        fila.sede,
+        fila.carrera,
+        fila.plan,
+        fila.sigla,
+        fila.jornada,
+        fila.nivel,
+        fila.seccion,
+        fila.docente_raw,
+        fila.virtual_sincronica,
+        fila.periodo_codigo
+    )
+
+    horario_info = extraer_horario_info(fila.horario_raw)
+
+    # Solo agregar si el horario tiene información válida
+    if horario_info:
+        horarios_agrupados[clave].append(horario_info)
+import os
+import sys
+import django
+from typing import Dict, List
+import logging
+from bitarray import bitarray as bt
+from bitarray import frozenbitarray as bf
+import numpy as np
+import numba
+
+from timeit import default_timer as timer
+from datetime import timedelta
+
+# Configurar Django
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'sistema_horarios.settings')
+django.setup()
+
+from data.models import EstructuraHorario as EH
+
+logger = logging.getLogger(__name__)
+
+@numba.njit
+def tiene_overlap(arr1, arr2):
+    """Compilado a código máquina nativo."""
+    for i in range(len(arr1)):
+        if arr1[i] & arr2[i]:
+            return True
+    return False
+
+# Carga datos
+query_bitset = list(EH.objects.order_by('id').values_list('id', 'bitset_comprimido'))
+longitud = len(query_bitset)
+
+print(f"Procesando {longitud} bitsets...")
+start = timer()
+
+# Pre-convierte a numpy (una sola vez)
+numpy_arrays = []
+ids_list = []
+n_bytes_padded = 680
+
+for id_i, blob in query_bitset:
+    if len(blob) < n_bytes_padded:
+        blob = blob + b'\x00' * (n_bytes_padded - len(blob))
+    numpy_arrays.append(np.frombuffer(blob, dtype=np.uint64))
+    ids_list.append(id_i)
+
+# Inicializa
+dict_conflictos = {id_i: [id_i] for id_i in ids_list}
+
+# Primera llamada compila la función (overhead único)
+_ = tiene_overlap(numpy_arrays[0], numpy_arrays[1])
+
+# Loop principal
+count = 0
+for i in range(longitud):
+    id_1 = ids_list[i]
+    for j in range(i + 1, longitud):
+        count += 1
+        id_2 = ids_list[j]
+        if tiene_overlap(numpy_arrays[i], numpy_arrays[j]):
+            dict_conflictos[id_1].append(id_2)
+            dict_conflictos[id_2].append(id_1)
+
+print(f"Tiempo: {timedelta(seconds=timer() - start)}")
+#print(f"Conflictos id 1: {dict_conflictos[1]}")
+print("numero de comparaciones:", count)
+# =======================
+# ====== CYTHON A/B =====
+# =======================
+
+from data.etl.cy_overlap import all_pairs_overlap_any as cy_all_pairs  # Opción 2
+# from cy_overlap import all_pairs_overlap_any as cy_all_pairs         # Opción 1
+
+t0 = timer()
+pairs_idx = cy_all_pairs(numpy_arrays)     # usa los mismos numpy_arrays (uint64)
+t1 = timer()
+
+# mapear a ids
+cy_pairs = {(ids_list[i], ids_list[j]) for (i, j) in pairs_idx}
+print(f"CYTHON pairs: {len(cy_pairs)}, tiempo: {t1 - t0:.6f}s")
+
+# --- Construir set de pares desde Numba (dict_conflictos) ---
+numba_pairs = set()
+for a_id, vecinos in dict_conflictos.items():
+    for b_id in vecinos:
+        if b_id == a_id:
+            continue
+        # normaliza el par como no dirigido (id pequeño primero)
+        p = (a_id, b_id) if a_id < b_id else (b_id, a_id)
+        numba_pairs.add(p)
+
+print(f"NUMBA pairs: {len(numba_pairs)}")
+
+# --- Comparación exacta ---
+iguales = (numba_pairs == cy_pairs)
+print(f"¿Numba y Cython coinciden? {iguales}")
+
+if not iguales:
+    solo_numba = numba_pairs - cy_pairs
+    solo_cython = cy_pairs - numba_pairs
+
+    print(f"Pares solo en Numba: {len(solo_numba)} (muestra)")
+    for p in list(solo_numba)[:10]:
+        print("  ", p)
+
+    print(f"Pares solo en Cython: {len(solo_cython)} (muestra)")
+    for p in list(solo_cython)[:10]:
+        print("  ", p)
