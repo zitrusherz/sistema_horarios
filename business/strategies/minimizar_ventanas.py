@@ -89,8 +89,8 @@ while not Salir:
             elif opcion_jornada.isnumeric():
                 indice_jornada = int(opcion_jornada) - 1
                 if 0 <= indice_jornada < len(jornadas):
-                    jornada_seleccionada = []
-                    jornada_seleccionada = jornada_seleccionada.append(jornadas[indice_jornada])
+                    jornada_seleccionada = [jornadas[indice_jornada]]
+
                     print(f"Ha seleccionado la jornada: {jornada_seleccionada}")
                     Salir = True  # Salir después de seleccionar la jornada
                 else:
@@ -104,41 +104,87 @@ while not Salir:
 
 print(f"sede seleccionada: {sede_elegida}")
 print(f"carrera seleccionada: {carrera_elegida}")
+print(f"jornada seleccionada: {jornada_seleccionada}")
 
-dict_asignaturas = {}
-dict_estructura = {}
-estructura_a_seccion = {}
+dict_planes = {}  # { plan: { sigla: { secciones: ... } } }
+dict_estructura = {}  # { id: { datos_planos ... } }
+dict_nombres_asignaturas = {}  # { sigla: nombre }
+
+set_sigla_nombre = set()
+# Diccionarios "Índice" (Lo que pediste ahora)
+dict_resumen_plan = {}  # { plan: { sigla : [lista_secciones_estructuras] } } (secciones con estructura en una tupla)
+dict_estructura_secciones_lista = defaultdict(list)  # { estructura_id : [lista_secciones] }
+
 id_unicos_estructuras = set()
-todas_las_asignaturas = SR().obtener_con_horarios(sede_elegida, carrera_elegida, None, None, jornada_seleccionada, ["1","2","3","4"])
 
+todas_las_asignaturas = SR().obtener_con_horarios(
+    sede_elegida, carrera_elegida, None, None, jornada_seleccionada, ["1", "2", "3", "4"]
+)
+
+# ==========================================
+# 2. PROCESAMIENTO (Bucle Único)
+# ==========================================
 
 for fila in todas_las_asignaturas:
-    print(f"Asignatura: {fila}")
-
     sigla = fila["asignatura_sigla"]
     plan = fila["plan_codigo"]
     seccion = fila["seccion_codigo"]
     estructura_id = fila["estructura_id"]
-
+    nombre_asig = fila["asignatura_nombre"]
+    set_sigla_nombre.add((sigla, nombre_asig))
     id_unicos_estructuras.add(estructura_id)
-    estructura_a_seccion[estructura_id] = {
-        "sigla": sigla,
-        "seccion": seccion,
-    }
 
-    # --- dict_asignaturas (agrupado por asignatura / sección) ---
-    asig = dict_asignaturas.setdefault(sigla, {
-        "plan": plan,
-        "secciones": {}
-    })
+    # A) Llenado de Nombre (Simple)
+    dict_nombres_asignaturas[sigla] = nombre_asig
 
-    sec = asig["secciones"].setdefault(seccion, {
-        "estructura_id": estructura_id,
-        "horarios": [],
-        "conflictos_ids": set(),
-    })
+    # -------------------------------------------------------
+    # B) NUEVO: Dict Resumen Plan {plan: {sigla: [secciones]}}
+    # -------------------------------------------------------
+    if plan not in dict_resumen_plan:
+        dict_resumen_plan[plan] = {}
 
-    sec["horarios"].append({
+    if sigla not in dict_resumen_plan[plan]:
+        dict_resumen_plan[plan][sigla] = []
+
+    # IMPORTANTE: Verificamos si la sección ya está para no repetirla
+    # (porque el bucle corre por horario, no por sección única)
+    lista_secciones_resumen = dict_resumen_plan[plan][sigla]
+    if seccion not in lista_secciones_resumen:
+        seccion_estructura = (seccion, estructura_id)
+        lista_secciones_resumen.append(seccion_estructura)
+
+    # -------------------------------------------------------
+    # C) NUEVO: Dict Estructura -> Lista Secciones
+    # -------------------------------------------------------
+    # Usamos la lista asociada al ID.
+    lista_sec_estructura = dict_estructura_secciones_lista[estructura_id]
+
+    # Igual que arriba, evitamos duplicados si vienen varios horarios
+    if seccion not in lista_sec_estructura:
+        lista_sec_estructura.append(seccion)
+
+    # -------------------------------------------------------
+    # D) Lógica Principal (Datos completos)
+    # -------------------------------------------------------
+
+    # --- Estructura Jerárquica ---
+    if plan not in dict_planes:
+        dict_planes[plan] = {}
+
+    asignaturas_del_plan = dict_planes[plan]
+    if sigla not in asignaturas_del_plan:
+        asignaturas_del_plan[sigla] = {"secciones": {}}
+
+    secciones_asig = asignaturas_del_plan[sigla]["secciones"]
+
+    if seccion not in secciones_asig:
+        secciones_asig[seccion] = {
+            "estructura_id": estructura_id,
+            "horarios": [],
+            "conflictos_ids": set(),
+        }
+
+    secciones_asig[seccion]["horarios"].append({
         "dia": fila["dia_nombre"],
         "hora_inicio": fila["hora_inicio"],
         "hora_fin": fila["hora_fin"],
@@ -149,59 +195,171 @@ for fila in todas_las_asignaturas:
         "nivel": fila["nivel_nombre"],
     })
 
-    # --- dict_estructura (una entrada por estructura_id) ---
-    # Ojo: puede venir más de un horario para la misma estructura
-    info_e = dict_estructura.setdefault(estructura_id, {
-        "sigla": sigla,
-        "seccion": seccion,
-        "plan": plan,
-        "horarios": [],
-        "conflictos_ids": set(),   # lo llenaremos después
-    })
-    info_e["horarios"].append({
+    # --- Estructura Plana ---
+    if estructura_id not in dict_estructura:
+        dict_estructura[estructura_id] = {
+            "sigla": sigla,
+            "seccion": seccion,
+            "plan": plan,
+            "horarios": [],
+            "conflictos_ids": set(),
+        }
+
+    dict_estructura[estructura_id]["horarios"].append({
         "dia": fila["dia_nombre"],
         "hora_inicio": fila["hora_inicio"],
         "hora_fin": fila["hora_fin"],
     })
 
-print(f"numero de estructuras unicas: {len(id_unicos_estructuras)}")
+# ==========================================
+# 3. CONFLICTOS
+# ==========================================
 
-# 2) Consultar conflictos
-conflictos = ConflictoEstructura.objects.filter(
+conflictos_ids = ConflictoEstructura.objects.filter(
     Q(estructura_a_id__in=id_unicos_estructuras) |
     Q(estructura_b_id__in=id_unicos_estructuras)
-)
+).values_list('estructura_a_id', 'estructura_b_id')
 
 dict_conflictos_por_estructura = defaultdict(set)
 
-for conflicto in conflictos:
-    a = conflicto.estructura_a_id
-    b = conflicto.estructura_b_id
+for a, b in conflictos_ids:
+    if a in id_unicos_estructuras: dict_conflictos_por_estructura[a].add(b)
+    if b in id_unicos_estructuras: dict_conflictos_por_estructura[b].add(a)
 
-    if a == b:
-        continue
+# Propagación usando los nuevos índices para demostrar su utilidad (Opcional)
+# Ojo: Aquí mantengo tu lógica original de propagación que es correcta.
 
-    if a in id_unicos_estructuras:
-        dict_conflictos_por_estructura[a].add(b)
-    if b in id_unicos_estructuras:
-        dict_conflictos_por_estructura[b].add(a)
+for plan, asignaturas in dict_planes.items():
+    for sigla, info_asig in asignaturas.items():
+        for cod_seccion, info_seccion in info_asig["secciones"].items():
+            eid = info_seccion["estructura_id"]
+            if eid in dict_conflictos_por_estructura:
+                info_seccion["conflictos_ids"] = dict_conflictos_por_estructura[eid]
 
-# 3) Propagar conflictos a dict_asignaturas y dict_estructura
-for sigla, data_asig in dict_asignaturas.items():
-    for cod_seccion, info_seccion in data_asig["secciones"].items():
-        eid = info_seccion["estructura_id"]
-        info_seccion["conflictos_ids"] = dict_conflictos_por_estructura.get(eid, set())
-
-# Lo mismo, pero en la vista "plana" por estructura
 for eid, info_e in dict_estructura.items():
-    info_e["conflictos_ids"] = dict_conflictos_por_estructura.get(eid, set())
+    if eid in dict_conflictos_por_estructura:
+        info_e["conflictos_ids"] = dict_conflictos_por_estructura[eid]
+
+
+
+def mostrar_n_registros(datos, n = 10):
+    count = 0
+    if isinstance(datos, dict):
+        for key, value in datos.items():
+            print(f"{key}:\n {value}")
+            count += 1
+            if count >= n:
+                break
+    elif isinstance(datos, list):
+        for item in datos:
+            print(item)
+            count += 1
+            if count >= n:
+                break
+    else:
+        for item in datos:
+            print(item)
+            count += 1
+            if count >= n:
+                break
+
+
+def obtener_una_seccion_por_asignatura_compatibles(dicc_secciones: dict, omitir_secciones: set = None, omitir_asignaturas: set = None):
+    resultado = {}
+    if omitir_secciones is None:
+        omitir_secciones = set()
+    if omitir_asignaturas is None:
+        omitir_asignaturas = set()
+
+    for plan, asignaturas in dicc_secciones.items():
+        if plan not in resultado:
+            resultado[plan] = {}
+        for sigla, secciones in asignaturas.items():
+
+            if sigla in omitir_asignaturas:
+                continue  # Ya tenemos una sección para esta asignatura
+
+            for seccion in secciones:
+                # Verificar si la sección está en las secciones a omitir
+                if seccion not in omitir_secciones:
+                    resultado[plan][sigla] = seccion
+                    break  # Salir del bucle interno una vez que encontramos una sección compatible
+
+    return resultado
+
+def son_compatibles(estructura, set_conflictos):
+    if set_conflictos:
+
+        return estructura in set_conflictos
+
+    return True
+
+def unir_conflictos(estructura_a, estructura_b, dict_conflictos):
+    conflictos = set()
+    conflictos.add(dict_conflictos[estructura_a]["conflictos_ids"])
+    conflictos.add(dict_conflictos[estructura_b]["conflictos_ids"])
+    return conflictos
+
+def obtener_conflictos_estructura(estructura, dict_conflictos):
+    conflictos = set()
+    conflictos.add(dict_conflictos[estructura]["conflictos_ids"])
+    return conflictos
+
+def encontrar_horarios():
+    pass
+
+def backtracking_test():
+    pass
+
+def crear_lista_opciones_secciones(dict_resumen_plan: dict, plan: str, asignaturas_escogidas: list):
+    """Crea una lista de opciones de secciones para las asignaturas escogidas.
+
+    Retorna una estructura de lista de listas de tuplas:
+    [
+        # Asignatura 0: [(Codigo, ID_Estructura), (Codigo, ID_Estructura), ...]
+        [('ASY4131-002D', 822), ('ASY4131-003D', 823)],
+
+        # Asignatura 1
+        [('BDY1101-001D', 851)],
+
+        # Asignatura 2
+        [('MAT001-001', 101), ('MAT001-002', 102), ('MAT001-003', 103)]
+    ]
+
+
+    """
+
+
+
+    if not isinstance(dict_resumen_plan, dict):
+        raise TypeError("Se necesita un diccionario como primer argumento.")
+    if not isinstance(plan, str):
+        raise TypeError("El plan debe ser una cadena de texto.")
+    if not isinstance(asignaturas_escogidas, list) or not all(isinstance(asig, str) for asig in asignaturas_escogidas):        raise TypeError("Las asignaturas escogidas deben ser una lista de strings.")
+    if plan not in dict_resumen_plan:
+        raise ValueError(f"El plan '{plan}' no existe en el diccionario proporcionado.")
+
+    asignaturas_del_plan = dict_resumen_plan[plan]
+    lista_opciones = []
+    for sigla in asignaturas_escogidas:
+        if sigla not in asignaturas_del_plan:
+            raise ValueError(f"La asignatura '{sigla}' no existe en el plan '{plan}'.")
+        secciones = asignaturas_del_plan[sigla]
+        lista_opciones.append(secciones)
+
+    return lista_opciones
+
+
+mostrar_n_registros(todas_las_asignaturas)
+mostrar_n_registros(dict_conflictos_por_estructura)
+print(f"Conjunto de siglas y nombres de asignaturas: {set_sigla_nombre}")
 
 
 
 
 
 
-"""for asignatura in todas_las_asignaturas:
+"""for asignatura in todas_las_asignaturas: 
     print(f"Asignatura: {asignatura}")
     id_unicos_estructuras.add(asignatura["estructura_id"])
     dict_asignaturas[asignatura["asignatura_sigla"]] = dict(plan=asignatura["plan_codigo"], secciones=[asignatura["seccion_codigo"]])
