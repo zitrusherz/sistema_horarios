@@ -12,6 +12,9 @@ from django.db.models import F, QuerySet, Q, Subquery
 from data.repositories.base import BaseRepository
 from typing import Optional, List
 
+
+
+
 class SeccionRepository(BaseRepository):
     """Repositorio para gestionar las operaciones del modelo Seccion."""
     model = Seccion
