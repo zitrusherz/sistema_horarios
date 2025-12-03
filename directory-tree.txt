@@ -1,0 +1,110 @@
+sistema_horarios/
+├── api/
+│   ├── migrations/
+│   │   └── __init__.py
+│   ├── __init__.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── tests.py
+│   └── views.py
+├── business/
+│   ├── backtracking/
+│   │   ├── __init__.py
+│   │   └── backtracking_horario.py
+│   ├── domain/
+│   │   └── __init__.py
+│   ├── factories/
+│   │   └── __init__.py
+│   ├── migrations/
+│   │   └── __init__.py
+│   ├── services/
+│   │   ├── __init__.py
+│   │   ├── estructura_service.py
+│   │   ├── optimizador_service.py
+│   │   └── validador_service.py
+│   ├── strategies/
+│   │   ├── __init__.py
+│   │   ├── balancear_carga.py
+│   │   ├── estrategia_optimizacion.py
+│   │   ├── horario_temprano.py
+│   │   └── minimizar_ventanas.py
+│   ├── __init__.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── tests.py
+│   └── views.py
+├── core/
+│   ├── migrations/
+│   │   └── __init__.py
+│   ├── __init__.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── exceptions.py
+│   ├── models.py
+│   ├── tests.py
+│   └── views.py
+├── data/
+│   ├── etl/
+│   │   ├── __init__.py
+│   │   ├── conflict_calculator.py
+│   │   ├── cy_overlap.c
+│   │   ├── cy_overlap.pyx
+│   │   ├── data_transformer.py
+│   │   ├── excel_loader.py
+│   │   ├── excel_reader.py
+│   │   ├── file_discovery.py
+│   │   ├── horario_a_bitset.py
+│   │   ├── portapapeles.txt
+│   │   ├── setup.py
+│   │   └── test_conflicts.py
+│   ├── management/
+│   │   ├── commands/
+│   │   │   ├── __init__.py
+│   │   │   ├── calcular_conflictos.py
+│   │   │   ├── cargar_excel.py
+│   │   │   ├── cargar_horario_estructura.py
+│   │   │   └── stgToDB.py
+│   │   └── __init__.py
+│   ├── migrations/
+│   │   └── __init__.py
+│   ├── repositories/
+│   │   ├── __init__.py
+│   │   ├── base.py
+│   │   ├── horario_repository.py
+│   │   ├── portapapeles.txt
+│   │   ├── seccion_repository.py
+│   │   └── staging_repository.py
+│   ├── __init__.py
+│   ├── admin.py
+│   ├── apps.py
+│   ├── models.py
+│   ├── tests.py
+│   └── views.py
+├── media/
+├── requirements/
+├── sistema_horarios/
+│   ├── __init__.py
+│   ├── asgi.py
+│   ├── settings.py
+│   ├── urls.py
+│   └── wsgi.py
+├── static/
+│   ├── ALAMEDA.xlsx
+│   ├── ANTONIO-VARAS3.xlsx
+│   ├── CAMPUS-ARAUCO.xlsx
+│   ├── CAMPUS-VILLARRICA.xlsx
+│   ├── MAIPU.xlsx
+│   ├── MELIPILLA.xlsx
+│   ├── NACIMIENTO.xlsx
+│   └── SAN-JOAQUIN.xlsx
+├── templates/
+├── tests/
+├── documentación_bitset.md
+├── manage.py
+├── matriz_horario.txt
+├── models_auto.py
+├── plan_completo_actualizado.md
+├── template_test_file.md
+└── tree_foldes.txt

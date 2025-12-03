@@ -1,0 +1,43 @@
+================================================================
+REPORTE ESTADÍSTICO PARA ALGORITMO DE HORARIOS
+Generado automáticamente
+================================================================
+
+1. MÉTRICAS GENERALES
+---------------------
+Total Secciones Activas: 8711
+Total Minutos Semanales: 5400
+% De Minutos con al menos 1 clase: 93.02%
+
+2. IDENTIFICACIÓN DE CUELLOS DE BOTELLA (Peaks)
+-----------------------------------------------
+> Hora Crítica (Evitar asignar aquí): 11:31
+  (Carga máxima: 2420 secciones simultáneas)
+
+> Hora Valle (Ideal para rellenar):   18:50
+  (Carga mínima no-cero: 87 secciones)
+
+> Día más saturado: Martes (Carga: 288959)
+> Día más libre:    Sábado (Carga: 93671)
+
+3. HEURÍSTICA DE COSTOS (Para Bloques de 40 min)
+------------------------------------------------
+Si tu algoritmo usa una función de coste C(d, h), usa estos factores
+de ponderación base por día (normalizados sobre el máximo):
+
+  - Lunes     : Factor de Costo 0.9877
+  - Martes    : Factor de Costo 1.0000
+  - Miércoles : Factor de Costo 0.9753
+  - Jueves    : Factor de Costo 0.9608
+  - Viernes   : Factor de Costo 0.8657
+  - Sábado    : Factor de Costo 0.3240
+
+4. RECOMENDACIÓN ALGORÍTMICA
+----------------------------
+A. Ordenamiento de Variables (MRV):
+   Intenta asignar primero las secciones que requieran horarios en
+   el día 'Martes' alrededor de las 11:31, ya que es el recurso más escaso.
+
+B. Verificación de Conflictos:
+   Al verificar choques, revisa primero el bit correspondiente a las 11:31.
+   Estadísticamente es donde ocurre el 0.2% de las colisiones.
