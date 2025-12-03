@@ -1,0 +1,36 @@
+
+================================================================
+REPORTE ESTADÍSTICO DE HORARIOS
+================================================================
+Fecha de generación: 2025-12-01 16:57:19.796270+00:00
+Total de Estructuras Analizadas: 2611
+
+1. METRICAS GLOBALES
+--------------------
+- Saturación Global del Sistema: 3.86%
+  (Porcentaje total de bits activos sobre el espacio total disponible)
+
+- Concurrencia (Alumnos simultáneos):
+  - Promedio: 100.83 alumnos
+  - Pico Máximo: 191 alumnos
+
+2. ANÁLISIS DE PICOS (Bloques de 30 min)
+----------------------------------------
+- Momento de MAYOR ocupación:
+  Día: Lun
+  Hora: 14:30
+  Factor de Ocupación: 7.18%
+
+- Momento de MENOR ocupación (excluyendo vacíos):
+  Día: Sáb
+  Hora: 20:30
+  Factor de Ocupación: 0.04%
+
+3. INTERPRETACIÓN
+-----------------
+Los datos han sido suavizados en bloques de 30 minutos para eliminar 
+el ruido granular. La distribución no se ha forzado a una curva normal 
+dado que los horarios académicos siguen patrones discretos y sociales.
+
+Ver carpeta 'graficos_bitset' para mapas de calor detallados.
+================================================================

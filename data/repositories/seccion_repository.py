@@ -19,18 +19,14 @@ class SeccionRepository(BaseRepository):
     """Repositorio para gestionar las operaciones del modelo Seccion."""
     model = Seccion
 
-
-    # ... (dentro de tu clase SeccionRepository) ...
-
     def obtener_con_horarios(
             self,
             sede_nombre: Optional[str] = None,
             carrera_nombre: Optional[str] = None,
-            asignatura_texto: Optional[str] = None,
+            asignatura_texto: Optional[List[str]] = None,  # ⬅️ ahora es lista de str
             docente_nombre: Optional[str] = None,
 
             # --- NUEVOS PARÁMETROS ---
-            # Aceptamos una LISTA de strings (nombres)
             jornada_nombres: Optional[List[str]] = None,
             nivel_nombres: Optional[List[str]] = None
 
@@ -41,6 +37,7 @@ class SeccionRepository(BaseRepository):
 
         - 'jornada_nombres' y 'nivel_nombres' aceptan listas
           para filtrar (ej. ['Diurna', 'Vespertina']).
+        - 'asignatura_texto' ahora es una lista de nombres/siglas de asignatura.
         """
 
         # --- 1. Empezar con la consulta base ---
@@ -61,23 +58,29 @@ class SeccionRepository(BaseRepository):
         if docente_nombre:
             filtros_and['docente__icontains'] = docente_nombre
 
-        # --- LÓGICA DE FILTRO PARA LISTAS (0 o varios) ---
-        # 'if jornada_nombres:' se encarga del caso "0"
-        # (si es None o [], no se aplica el filtro)
-
         if jornada_nombres:
-            # Usamos el lookup '__in' para buscar en la lista
             filtros_and['seccion__jornada__nombre__in'] = jornada_nombres
 
         if nivel_nombres:
             filtros_and['seccion__nivel__nombre__in'] = nivel_nombres
-        # ---------------------------------------------------
 
+        # --- Filtro por UNA O VARIAS asignaturas ---
+        # asignatura_texto es ahora List[str] o None
         if asignatura_texto:
-            filtros_q &= (
-                    Q(seccion__plan_asignatura__asignatura__sigla__iexact=asignatura_texto) |
-                    Q(seccion__plan_asignatura__asignatura__nombre__icontains=asignatura_texto)
-            )
+            condiciones_asig = Q()
+
+            for texto in asignatura_texto:
+                if not texto:
+                    continue  # saltar strings vacíos por si acaso
+
+                condiciones_asig |= (
+                        Q(seccion__plan_asignatura__asignatura__sigla__iexact=texto) |
+                        Q(seccion__plan_asignatura__asignatura__nombre__icontains=texto)
+                )
+
+            # Solo lo aplicamos si realmente armamos condiciones
+            if condiciones_asig:
+                filtros_q &= condiciones_asig
 
         # --- 3. Aplicar filtros de búsqueda y optimizar ---
         query = query.filter(**filtros_and).filter(filtros_q).select_related(
@@ -85,15 +88,11 @@ class SeccionRepository(BaseRepository):
             'seccion__estructura_horario',
             'seccion__plan_asignatura__asignatura',
             'seccion__plan_asignatura__plan_estudio__carrera__sede',
-
-            # ¡Optimizar! Añadimos los joins que usamos en los filtros
             'seccion__jornada',
             'seccion__nivel'
         )
 
         # --- 4. Annotate y Values ---
-        # (Añadimos jornada y nivel a la salida, ya que los tenemos)
-
         return query.annotate(
             sede_nombre=F('seccion__plan_asignatura__plan_estudio__carrera__sede__nombre'),
             carrera_nombre=F('seccion__plan_asignatura__plan_estudio__carrera__nombre'),
@@ -103,27 +102,19 @@ class SeccionRepository(BaseRepository):
             estructura_id=F('seccion__estructura_horario__id'),
             seccion_codigo=F('seccion__codigo_seccion'),
             dia_nombre=F('dia_semana__nombre'),
-
-            # --- NUEVOS CAMPOS EN EL SELECT ---
             jornada_nombre=F('seccion__jornada__nombre'),
             nivel_nombre=F('seccion__nivel__nombre')
-
         ).values(
-            # Lista final.
             'sede_nombre', 'carrera_nombre', 'plan_codigo',
             'asignatura_nombre', 'asignatura_sigla', 'estructura_id',
             'seccion_codigo', 'dia_nombre', 'hora_inicio', 'hora_fin',
             'inicio_minutos_semanales', 'fin_minutos_semanales',
             'docente',
-
-            # --- NUEVOS CAMPOS EN EL SELECT ---
             'jornada_nombre',
             'nivel_nombre'
-
         ).order_by(
             'seccion_codigo', 'inicio_minutos_semanales'
         )
-
 
 
     def obtener_estructuras_de_secciones(
@@ -269,21 +260,4 @@ class SeccionRepository(BaseRepository):
             'jornada',
             'estructura_horario'
         )
-
-
-"""consulta = SeccionRepository().obtener_con_horarios()
-
-count = 0
-
-for item in consulta:
-    print(item)
-    count += 1
-    if count >= 10:
-        break
-
-consulta_2 = SeccionRepository().obtener_estructuras_de_secciones('MAIPÚ', 'ANIMACIÓN DIGITAL', 'AAC6421')
-
-for item in consulta_2:
-    print(item)
-"""
 

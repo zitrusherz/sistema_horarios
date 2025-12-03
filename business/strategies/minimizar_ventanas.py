@@ -16,6 +16,7 @@ from data.repositories.seccion_repository import SeccionRepository as SR
 from data.models import *
 from django.db.models import Q
 from collections import defaultdict
+from menu_consola import ejecutar_menu
 
 class MinimizarVentana(EstrategiaOptimizacion):
     #TODO: Implementar los métodos de la interfaz
@@ -29,82 +30,20 @@ class MinimizarVentana(EstrategiaOptimizacion):
     def nombre(self) -> str:
         return "Minimizar Ventanas"
 
-
-Salir = False
-sede_elegida = ''
-carrera_elegida = ''
-jornada_seleccionada = ''
-while not Salir:
-    sede_elegida = ''
-    carrera_elegida = ''
-    print("Estas son las sedes disponibles:")
-    sedes = Sede.objects.values_list('nombre', flat=True)
-    count = 0
-    for sede in sedes:
-        print(f"{count + 1} - {sede}")
-        count += 1
-    opcion = input("Seleccione una sede por número (o 'q' para salir): ")
-
-    if opcion.lower() == "q":
-        Salir = True
-        print("Saliendo del programa.")
-    elif opcion.isnumeric():
-        indice = int(opcion) - 1
-        if 0 <= indice < len(sedes):
-            sede_seleccionada = sedes[indice]
-            print(f"Ha seleccionado la sede: {sede_seleccionada}")
-            sede_elegida = sedes[indice]
-            carreras = Carrera.objects.filter(sede__nombre=sede_elegida).values_list('nombre', flat=True)
-            print("Carreras disponibles en esta sede:")
-
-            count = 0
-            for carrera in carreras:
-                print(f"{count + 1} - {carrera}")
-                count += 1
-
-            opcion_carrera = input("Seleccione una carrera por número (o 'q' para salir): ")
-
-            if opcion_carrera.lower() == "q":
-                Salir = True
-                print("Saliendo del programa.")
-            elif opcion_carrera.isnumeric():
-                indice_carrera = int(opcion_carrera) - 1
-                if 0 <= indice_carrera < len(carreras):
-                    carrera_seleccionada = carreras[indice_carrera]
-                    print(f"Ha seleccionado la carrera: {carrera_seleccionada}")
-                    carrera_elegida = carreras[indice_carrera]
-                else:
-                    print("Número de carrera inválido. Por favor, intente de nuevo.")
-
-            jornadas = Jornada.objects.values_list('nombre', flat=True)
-            print("Jornadas disponibles en esta carrera:")
-            for jornada in jornadas:
-                print(f"- {jornada}")
-
-            opcion_jornada = input("Seleccione una jornada por nombre (o 'q' para salir): ")
-
-            if opcion_jornada.lower() == "q":
-                Salir = True
-                print("Saliendo del programa.")
-            elif opcion_jornada.isnumeric():
-                indice_jornada = int(opcion_jornada) - 1
-                if 0 <= indice_jornada < len(jornadas):
-                    jornada_seleccionada = [jornadas[indice_jornada]]
-
-                    print(f"Ha seleccionado la jornada: {jornada_seleccionada}")
-                    Salir = True  # Salir después de seleccionar la jornada
-                else:
-                    print("Nombre de jornada inválido. Por favor, intente de nuevo.")
+"""return {
+        'sede': sede_elegida,
+        'carrera': carrera_elegida,
+        'jornadas': jornadas_seleccionadas,
+        'niveles': niveles_seleccionados,
+        'asignaturas': asignaturas,
+        'plan': plan,
+        'profesores': profesores
+    }
+"""
 
 
-
-        else:
-            print("Número inválido. Por favor, intente de nuevo.")
-
-
-print(f"sede seleccionada: {sede_elegida}")
-print(f"carrera seleccionada: {carrera_elegida}")
-print(f"jornada seleccionada: {jornada_seleccionada}")
+parametros = ejecutar_menu()
+print(parametros)
 
 dict_planes = {}  # { plan: { sigla: { secciones: ... } } }
 dict_estructura = {}  # { id: { datos_planos ... } }
@@ -118,12 +57,14 @@ dict_estructura_secciones_lista = defaultdict(list)  # { estructura_id : [lista_
 id_unicos_estructuras = set()
 
 todas_las_asignaturas = SR().obtener_con_horarios(
-    sede_elegida, carrera_elegida, None, None, jornada_seleccionada, ["1", "2", "3", "4"]
+    parametros['sede'], parametros['carrera'], parametros["asignaturas"], None, parametros['jornadas'], parametros['niveles']
 )
 
 # ==========================================
 # 2. PROCESAMIENTO (Bucle Único)
 # ==========================================
+
+
 
 for fila in todas_las_asignaturas:
     sigla = fila["asignatura_sigla"]
@@ -149,8 +90,9 @@ for fila in todas_las_asignaturas:
     # IMPORTANTE: Verificamos si la sección ya está para no repetirla
     # (porque el bucle corre por horario, no por sección única)
     lista_secciones_resumen = dict_resumen_plan[plan][sigla]
-    if seccion not in lista_secciones_resumen:
-        seccion_estructura = (seccion, estructura_id)
+    seccion_estructura = (seccion, estructura_id)
+
+    if seccion_estructura not in lista_secciones_resumen:
         lista_secciones_resumen.append(seccion_estructura)
 
     # -------------------------------------------------------
@@ -262,55 +204,10 @@ def mostrar_n_registros(datos, n = 10):
             count += 1
             if count >= n:
                 break
-
-
-def obtener_una_seccion_por_asignatura_compatibles(dicc_secciones: dict, omitir_secciones: set = None, omitir_asignaturas: set = None):
-    resultado = {}
-    if omitir_secciones is None:
-        omitir_secciones = set()
-    if omitir_asignaturas is None:
-        omitir_asignaturas = set()
-
-    for plan, asignaturas in dicc_secciones.items():
-        if plan not in resultado:
-            resultado[plan] = {}
-        for sigla, secciones in asignaturas.items():
-
-            if sigla in omitir_asignaturas:
-                continue  # Ya tenemos una sección para esta asignatura
-
-            for seccion in secciones:
-                # Verificar si la sección está en las secciones a omitir
-                if seccion not in omitir_secciones:
-                    resultado[plan][sigla] = seccion
-                    break  # Salir del bucle interno una vez que encontramos una sección compatible
-
-    return resultado
-
-def son_compatibles(estructura, set_conflictos):
-    if set_conflictos:
-
-        return estructura in set_conflictos
-
-    return True
-
-def unir_conflictos(estructura_a, estructura_b, dict_conflictos):
-    conflictos = set()
-    conflictos.add(dict_conflictos[estructura_a]["conflictos_ids"])
-    conflictos.add(dict_conflictos[estructura_b]["conflictos_ids"])
-    return conflictos
-
-def obtener_conflictos_estructura(estructura, dict_conflictos):
-    conflictos = set()
-    conflictos.add(dict_conflictos[estructura]["conflictos_ids"])
-    return conflictos
-
-def encontrar_horarios():
-    pass
-
-def backtracking_test():
-    pass
-
+print("=" * 50)
+print("Resumen del Plan de Estudio:")
+mostrar_n_registros(dict_resumen_plan)
+print("=" * 50)
 def crear_lista_opciones_secciones(dict_resumen_plan: dict, plan: str, asignaturas_escogidas: list):
     """Crea una lista de opciones de secciones para las asignaturas escogidas.
 
@@ -344,16 +241,40 @@ def crear_lista_opciones_secciones(dict_resumen_plan: dict, plan: str, asignatur
     for sigla in asignaturas_escogidas:
         if sigla not in asignaturas_del_plan:
             raise ValueError(f"La asignatura '{sigla}' no existe en el plan '{plan}'.")
+
         secciones = asignaturas_del_plan[sigla]
         lista_opciones.append(secciones)
 
     return lista_opciones
+from timeit import default_timer as timer
+
+opciones = crear_lista_opciones_secciones(dict_resumen_plan, parametros['plan'], parametros['sigla'])
+copia = opciones.copy()
+copia.sort(key=len)
 
 
-mostrar_n_registros(todas_las_asignaturas)
-mostrar_n_registros(dict_conflictos_por_estructura)
-print(f"Conjunto de siglas y nombres de asignaturas: {set_sigla_nombre}")
+print("Opciones de secciones para las asignaturas escogidas:")
+print(opciones)
 
+from business.backtracking.backtracking_horario import BacktrackingHorario as BH
+inicio_bt = timer()
+
+backtracking = BH(opciones, dict_conflictos_por_estructura)
+soluciones = backtracking.buscar_soluciones()
+
+print(f"Número de soluciones encontradas: {len(soluciones)}")
+mostrar_n_registros(soluciones)
+print(len(soluciones[0]))
+fin_bt = timer()
+print(f"Tiempo de ejecución del Backtracking: {fin_bt - inicio_bt} segundos")
+inicio_bt_ord = timer()
+backtracking_ord = BH(opciones, dict_conflictos_por_estructura)
+soluciones_ord = backtracking_ord.buscar_soluciones()
+print(f"Número de soluciones encontradas (ordenado): {len(soluciones_ord)}")
+mostrar_n_registros(soluciones_ord)
+print(len(soluciones_ord[0]))
+fin_bt_ord = timer()
+print(f"Tiempo de ejecución del Backtracking (ordenado): {fin_bt_ord - inicio_bt_ord} segundos")
 
 
 
